@@ -1,0 +1,52 @@
+name: Live stations check
+
+# Does every live Quran station in the app still play? (.github/tools/check_stations.py, from github.com/tshi-dev/urtv-data, MIT.)
+# The result is pushed to the branch data-stations, which the app reads: a station that fails three checks in a row is hidden.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/tools/check_stations.py'
+      - '.github/workflows/stations.yml'
+      - 'android/launcher/src/main/assets/quran/stations.json'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stations
+  cancel-in-progress: false
+
+jobs:
+  stations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CANDIDATES: >-
+        https://stream.radiojar.com/0tpy1h0kxtzuv
+        https://cdn.mp3quran.net/audio/badr-turki/r1/001.mp3
+        https://cdn.mp3quran.net/audio/muhammad-ayyub/r1/001.mp3
+        https://radio.xecod.com/station/quran-cairo
+        https://radio.xecod.com/listen/quran-cairo
+    steps:
+      - uses: actions/checkout@v4
+      - name: The last published status (failed checks in a row)
+        run: git fetch -q --depth=1 origin data-stations && git show FETCH_HEAD:stations/status.json > "$RUNNER_TEMP/prev-status.json" || true
+      - run: sudo timeout 600 apt-get update -qq && sudo timeout 600 apt-get install -y -qq ffmpeg
+        timeout-minutes: 12
+      - run: python3 -u .github/tools/check_stations.py $CANDIDATES
+        env:
+          STATIONS_PREV: ${{ runner.temp }}/prev-status.json
+      - name: Push to data-stations
+        run: |
+          test -s stations/status.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan data-stations
+          git rm -rfq --cached .
+          git add -f stations
+          git commit -qm "Live stations check"
+          git push -f origin data-stations
